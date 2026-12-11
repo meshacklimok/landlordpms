@@ -298,7 +298,7 @@ class Command(BaseCommand):
             paid_at = invoice.due_date - datetime.timedelta(days=self.rng.randint(0, 4))
         paid_at = max(paid_at, invoice.issue_date)
         if paid_at > self.today:
-            return  # not paid yet
+            paid_at = self.today  # record a late payment that lands inside the current month instead of skipping it
         method = Payment.Method.BANK if lease.primary_tenant.kind == Tenant.Kind.COMPANY else Payment.Method.MPESA
         record_payment(self.actor, lease, amount=amount, method=method, paid_at=paid_at,
                        reference=self._reference(method), payment_account=self.accounts[method])

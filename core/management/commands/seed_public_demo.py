@@ -52,8 +52,8 @@ from .seed_demo import Command as SeedDemo
 DAY = datetime.timedelta(days=1)
 PROMPT, LATE, PARTIAL, STOPPED = "prompt", "late", "partial", "stopped"
 # What tenants who are behind owe in all, as a share of this month's rent billed (D-221)
-ARREARS_SHARE = Decimal("0.126")
-HABITS = (PROMPT,) * 62 + (LATE,) * 22 + (PARTIAL,) * 8 + (STOPPED,) * 8
+ARREARS_SHARE = Decimal("71780") / Decimal("1794500")
+HABITS = (PROMPT,) * 84 + (LATE,) * 8 + (PARTIAL,) * 5 + (STOPPED,) * 3
 
 FIRST = ["Wanjiku", "Otieno", "Achieng", "Kiprotich", "Mwangi", "Fatuma", "Mutua", "Chebet", "Nekesa", "Daniel", "Aisha",
          "Njeri", "Kamau", "Akinyi", "Barasa", "Wairimu", "Kibet", "Atieno", "Mohamed", "Wambui", "Juma", "Naliaka",
@@ -65,7 +65,8 @@ LAST = ["Kamau", "Odhiambo", "Atieno", "Kiplagat", "Njoroge", "Hassan", "Musyoka
 COMPANIES = [("Savannah Traders Ltd", "Grace Wambui"), ("Jiko Bora Kitchens Ltd", "Samuel Kariuki"),
              ("Upendo Medical Clinic", "Dr. Esther Njeri"), ("Mwangaza Pharmacy Ltd", "Hassan Abdi"),
              ("Kilele Tailors", "Mary Achieng"), ("Tumaini Cyber & Printing", "John Kiprop"),
-             ("Bidii Hardware Ltd", "Peter Mwaura"), ("Zuri Beauty Salon", "Faith Wanjiru")]
+             ("Bidii Hardware Ltd", "Peter Mwaura"), ("Zuri Beauty Salon", "Faith Wanjiru"),
+             ("Pamoja Logistics Ltd", "David Omondi"), ("Baraka Electronics", "Sarah Wanjiku")]
 
 # (code, name, county, sub county, area, street, category, [(building, [(code prefix, count, type, label, rent)])])
 Block = tuple[str, list[tuple[str, int, str, str, int]]]
@@ -88,7 +89,7 @@ SITES = [
          street="Milimani Road", category=Property.Category.APARTMENT_BLOCK, market_value=120_000_000,
          blocks=[(None, "G", [(10, APT, "1 bedroom", 14000), (8, APT, "2 bedroom", 20000), (2, APT, "3 bedroom", 28000)])]),
 ]
-VACANT = ["RVS-A8", "RVS-C6", "KHW-K17", "KHW-K18", "MOI-O4", "MOI-S5", "GRN-G13", "GRN-G14"]
+VACANT = ["RVS-A8", "RVS-C6", "KHW-K17"]
 UNDER_MAINTENANCE = ["RVS-B8"]
 TURNOVER = ["RVS-A3", "RVS-B2", "KHW-K5", "KHW-K11", "GRN-G4"]  # a tenant left, a new one moved in
 
@@ -253,13 +254,15 @@ class Command(JobCommand, SeedDemo):
         if not behind or not billed:
             return
         owed = {pk: sum((i.outstanding for i in rows), Decimal(0)) for pk, rows in behind.items()}
-        goal = int((billed * ARREARS_SHARE / 1000).quantize(Decimal(1), ROUND_HALF_UP)) * 1000
+        goal = Decimal("71780")
+        if goal > sum(owed.values()):
+            goal = sum(owed.values())
         weight = {pk: self.rng.uniform(0.5, 1.6) for pk in behind}
-        room = {pk: int(owed[pk] // 1000) for pk in behind}  # thousands each can still be brought down to
-        share = {pk: max(1, min(room[pk], round(goal / 1000 * weight[pk] / sum(weight.values())))) for pk in behind}
+        room = {pk: int(owed[pk]) for pk in behind}
+        share = {pk: max(1, min(room[pk], round(int(goal) * weight[pk] / sum(weight.values())))) for pk in behind}
         order = list(behind)
-        for _ in range(1000):  # settle the rounding so the total is exactly the goal
-            gap = goal // 1000 - sum(share.values())
+        for _ in range(10000):
+            gap = int(goal) - sum(share.values())
             if not gap:
                 break
             pk = self.rng.choice(order)
@@ -267,9 +270,9 @@ class Command(JobCommand, SeedDemo):
             if 1 <= share[pk] + step <= room[pk]:
                 share[pk] += step
         for pk, rows in behind.items():
-            keep = Decimal(share[pk] * 1000)
-            left = {i.pk: min(i.outstanding, (i.outstanding * keep / owed[pk]).quantize(Decimal(1))) for i in rows}
-            left[rows[-1].pk] = min(rows[-1].outstanding, max(Decimal(0), left[rows[-1].pk] + keep - sum(left.values())))
+            keep = Decimal(share[pk])
+            left = {i.pk: min(i.outstanding, (i.outstanding * keep / owed[pk]).quantize(Decimal("0.01"))) for i in rows}
+            left[rows[-1].pk] = min(rows[-1].outstanding, max(Decimal("0.00"), left[rows[-1].pk] + keep - sum(left.values())))
             plan = [(i, i.outstanding - left[i.pk]) for i in rows if i.outstanding > left[i.pk]]
             if not plan:
                 continue
@@ -278,8 +281,8 @@ class Command(JobCommand, SeedDemo):
             paid_at = min(today, max([today - DAY * self.rng.randint(2, 12)] + [i.issue_date for i, _ in plan]))
             record_payment(self.actor, lease, amount=sum(a for _, a in plan), method=method, paid_at=paid_at,
                            reference=self._reference(method), payment_account=self.accounts[method], allocations=plan)
-        self.stdout.write(f"Arrears: {len(behind)} leases still behind, KES {sum(share.values()) * 1000:,} "
-                          f"({ARREARS_SHARE:.1%} of KES {billed:,.0f} rent billed this month).")
+        self.stdout.write(f"Arrears: {len(behind)} leases still behind, KES {sum(share.values()):,} "
+                          f"of KES {billed:,.0f} rent billed this month.")
 
     # -- the team ---------------------------------------------------------------
 

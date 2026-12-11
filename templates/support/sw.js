@@ -136,6 +136,10 @@ self.addEventListener("fetch", (event) => {
   }
   if (request.method !== "GET") return;
   if (request.mode === "navigate") {
+    const path = new URL(request.url).pathname;
+    if (path === "/accounts/login/" || path === "/accounts/login/code/" || path.startsWith("/accounts/login")) {
+      return;
+    }
     // Pages: the network first. With no connection, a kept copy of a few staff pages, otherwise the offline page.
     event.respondWith(openPage(event, new URL(request.url)));
     return;
