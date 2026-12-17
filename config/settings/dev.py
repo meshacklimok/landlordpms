@@ -13,10 +13,10 @@ MAILERS = {
     "default": {
         "BACKEND": "notifications.providers.backend.SuppressingSMTPBackend",
         "OPTIONS": {
-            "host": os.environ["EMAIL_HOST"],
+            "host": os.getenv("EMAIL_HOST", ""),
             "port": int(os.getenv("EMAIL_PORT", "587")),
-            "username": os.environ["EMAIL_HOST_USER"],
-            "password": os.environ["EMAIL_HOST_PASSWORD"],
+            "username": os.getenv("EMAIL_HOST_USER", ""),
+            "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
             "use_tls": os.getenv("EMAIL_USE_TLS", "1") == "1",
             "timeout": 15,
         },
