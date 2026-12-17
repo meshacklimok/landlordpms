@@ -121,6 +121,7 @@ def test_page_shows_what_is_owed_and_the_paybill(client, lease, link):
     response = client.get(page(link))
     body = response.content.decode()
     assert response.status_code == 200 and response["X-Robots-Tag"] == "noindex, nofollow"
+    assert response["Referrer-Policy"] == "same-origin"
     assert lease.unit.code in body and 'value="15000"' in body
     assert f"Paybill 600123, account {lease.unit.payment_reference}" in body
     assert lease.primary_tenant.phone not in body  # the page never shows who lives there

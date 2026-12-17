@@ -513,7 +513,7 @@ class RequestPaymentView(CapabilityRequiredMixin, View):
 
 def _no_index(response):
     response["X-Robots-Tag"] = "noindex, nofollow"
-    response["Referrer-Policy"] = "no-referrer"
+    response["Referrer-Policy"] = "same-origin"
     return response
 
 
