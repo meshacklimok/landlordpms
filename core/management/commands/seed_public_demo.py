@@ -11,7 +11,7 @@ Safe on a server with real SMS: the organization is marked `is_demo`, and `notif
 
 import datetime
 import random
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
