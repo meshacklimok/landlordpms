@@ -3,6 +3,7 @@
 import datetime
 
 import pytest
+from django.utils import timezone
 
 from accounts.models import Organization
 from accounts.tests.factories import add_member, make_org, make_property
@@ -43,7 +44,8 @@ def term(owner, prop):
                                             emergency_contact_name="Mama Amina", emergency_contact_phone="0722000111")
     unit = Unit.objects.get(property=prop, code="F1-A")
     lease = lease_services.create_lease(owner, unit=unit, tenants=[student], start_date=D(2026, 9, 1),
-                                        end_date=D(2026, 12, 15), rent=8000, due_day=5, grace_days=3,
+                                        end_date=timezone.localdate(), rent=8000,
+                                        due_day=5, grace_days=3,
                                         billing_frequency=Lease.Frequency.SEMESTER)
     lease = lease_services.activate_lease(owner, lease)
     bill(lease, D(2026, 9, 1))
