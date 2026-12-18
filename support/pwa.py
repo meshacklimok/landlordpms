@@ -23,7 +23,8 @@ START_URL = "/?source=app"
 PRECACHE_STATIC = ("vendor/bootstrap-5.3.3/bootstrap.min.css", "vendor/bootstrap-5.3.3/bootstrap.bundle.min.js",
                    "vendor/bootstrap-icons-1.11.3/bootstrap-icons.min.css",
                    "vendor/bootstrap-icons-1.11.3/fonts/bootstrap-icons.woff2",
-                   "css/app.css", "fonts/inter-latin-wght-normal.woff2", "js/theme.js", "js/pwa.js", "js/offline.js", "js/ui.js",
+                   "css/app.css", "fonts/inter-latin-wght-normal.woff2", "js/theme.js", "js/pwa.js", "js/offline.js",
+                   "js/offline-recovery.js", "js/ui.js",
                    "icons/icon-192.png", "icons/favicon-32.png")
 # Bump when the icon files change: the icons are cached for 30 days at the same address, so phones keep the old one.
 ICON_VERSION = "2"
@@ -76,6 +77,7 @@ def service_worker() -> str:
         "offline_url": json.dumps(reverse("support:offline")),
         "static_prefix": json.dumps(static("")),
         "logout_url": json.dumps(reverse("accounts:logout")),
+        "recovery_url": json.dumps(static("js/offline-recovery.js")),
     })
 
 

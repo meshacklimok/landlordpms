@@ -20,7 +20,7 @@ pytestmark = pytest.mark.django_db
 
 def worker_constants(text: str) -> dict:
     """The JSON constants at the top of sw.js."""
-    found = dict(re.findall(r'^const (PRECACHE|OFFLINE_URL|STATIC_PREFIX) = (.+);$', text, re.M))
+    found = dict(re.findall(r'^const (PRECACHE|OFFLINE_URL|STATIC_PREFIX|RECOVERY_URL) = (.+);$', text, re.M))
     return {name: json.loads(value) for name, value in found.items()}
 
 
@@ -47,6 +47,8 @@ def test_the_service_worker_is_at_the_root_and_never_cached(client):
     assert constants["OFFLINE_URL"] == reverse("support:offline")
     assert constants["STATIC_PREFIX"] == static("")
     assert constants["PRECACHE"][0] == reverse("support:offline")
+    assert constants["RECOVERY_URL"] == static("js/offline-recovery.js")
+    assert static("js/offline-recovery.js") in constants["PRECACHE"]
     for path in pwa.PRECACHE_STATIC:
         assert static(path) in constants["PRECACHE"] and finders.find(path), path
     assert re.search(r'const CACHE = "lpms-[0-9a-f]{12}";', text)
@@ -100,6 +102,7 @@ def test_the_offline_page_holds_no_personal_data(client):
     response = client.get(reverse("support:offline"))
     assert response.status_code == 200
     assert b"You are offline" in response.content
+    assert b"server is not responding" in response.content
     assert b"Acme Lettings" not in response.content
     assert owner.user.phone.encode() not in response.content
     assert b"Log out" not in response.content

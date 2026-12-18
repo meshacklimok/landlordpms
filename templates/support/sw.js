@@ -7,11 +7,15 @@ const PRECACHE = {{ precache|safe }};
 const OFFLINE_URL = {{ offline_url|safe }};
 const STATIC_PREFIX = {{ static_prefix|safe }};
 const LOGOUT_URL = {{ logout_url|safe }};
+const RECOVERY_URL = {{ recovery_url|safe }};
 
 // Read-only copies of pages (not named "lpms-", so a new version of this worker does not delete them).
 const PAGES = "lpmspages-1";
 const PAGE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-const NETWORK_WAIT = 8000;  // with a copy kept, a slow connection is treated as offline after this long
+// A slow connection is only offline once it has really failed. Online, wait long enough for a slow but
+// answering server (a cold start or a slow query) instead of replacing a fresh page with an old copy.
+const SERVER_WAIT = 15000;
+const OFFLINE_WAIT = 2000;
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const KEPT_PAGES = [
   "^/$",
@@ -71,17 +75,27 @@ function escapeHtml(text) {
   return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// Whether the browser itself reports a network. This is not the same as NyumbaPMS being reachable:
+// the server or the edge in front of it can be down while the browser is online, and vice versa.
+function browserOnline() {
+  return self.navigator && "onLine" in self.navigator ? self.navigator.onLine : true;
+}
+
 // The kept copy, with a notice at the top saying so. Null when there is none or it is too old.
-async function keptCopy(url) {
+// mode is "offline" (the browser reports no network) or "server" (the browser is online but the
+// navigation did not answer); the two must not be presented as the same thing.
+async function keptCopy(url, mode) {
   const cache = await caches.open(PAGES);
   const hit = await cache.match(pageKey(url));
   if (!hit) return null;
   const keptAt = Number(hit.headers.get("X-Kept-At")) || 0;
   if (Date.now() - keptAt > PAGE_MAX_AGE) { await cache.delete(pageKey(url)); return null; }
   const when = escapeHtml(new Date(keptAt).toLocaleString());
+  const lead = mode === "offline" ? "No connection." : "NyumbaPMS is not responding.";
   const notice = '<div class="alert alert-warning rounded-0 border-0 mb-0 py-2 small text-center" role="status" data-offline-notice>'
-    + "<strong>No connection.</strong> This is the copy saved on " + when + ". "
-    + "It may be out of date. Faded items need the internet.</div>";
+    + "<strong>" + lead + "</strong> This is the copy saved on " + when + ". "
+    + "It may be out of date. Faded items need the internet.</div>"
+    + '<script src="' + RECOVERY_URL + '"></script>';
   // data-offline-copy tells the page's own scripts it is a saved copy: they fade what needs a connection.
   const html = (await hit.text()).replace(/<body/i, "<body data-offline-copy").replace(/<body[^>]*>/i, (tag) => tag + notice);
   return new Response(html, { status: 200, headers: { "Content-Type": hit.headers.get("Content-Type") } });
@@ -91,17 +105,21 @@ async function openPage(event, url) {
   const request = event.request;
   const kept = isKept(url);
   const startedAt = Date.now();
+  const online = browserOnline();
   let timer = null;
   const network = fetch(request);
-  // A slow connection counts as offline after a while, but only where there is a copy to show instead.
-  const slow = kept ? new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error("slow")), NETWORK_WAIT); }) : null;
+  // Kept pages wait online up to SERVER_WAIT, and only briefly when the browser reports no network.
+  // Pages outside the kept list have no saved copy, so they stay network-only when online; when the
+  // browser reports offline they get the same short grace before the generic offline page.
+  const wait = kept ? (online ? SERVER_WAIT : OFFLINE_WAIT) : (online ? 0 : OFFLINE_WAIT);
+  const slow = wait ? new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error("slow")), wait); }) : null;
   try {
     const response = await (slow ? Promise.race([network, slow]) : network);
     // Keeping the copy must not hold the page back.
     if (kept && keepable(response)) event.waitUntil(keepPage(url, response, startedAt).catch(() => undefined));
     return response;
   } catch (error) {
-    const copy = kept ? await keptCopy(url).catch(() => null) : null;
+    const copy = kept ? await keptCopy(url, online ? "server" : "offline").catch(() => null) : null;
     if (copy) { network.catch(() => undefined); return copy; }
     return caches.match(OFFLINE_URL);
   } finally {

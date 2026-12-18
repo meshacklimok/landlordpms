@@ -367,6 +367,9 @@
     window.addEventListener("online", function () {
       var notice = document.querySelector("[data-offline-notice]");
       if (!notice) return;
+      // The service worker's recovery script is already retrying and will reload the page, or offer a
+      // reload button when a form has typed data. Don't add a second control on top of it.
+      if (document.body.hasAttribute("data-lpms-recovery")) return;
       notice.className = "alert alert-success rounded-0 border-0 mb-0 py-2 small text-center";
       notice.textContent = (script.dataset.onlineText || "") + " ";
       var reload = document.createElement("button");

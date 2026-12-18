@@ -11,7 +11,7 @@ const OFFLINE = "OFFLINE-PAGE";
 function makeWorld() {
   const stores = new Map();
   const listeners = {};
-  const state = { online: true, response: null, requests: [], now: Date.now() };
+  const state = { online: true, response: null, requests: [], now: Date.now(), delay: 0, reject: false };
   const keyOf = (r) => (typeof r === "string" ? new URL(r, ORIGIN).href : r.url);
   const caches = {
     async open(name) {
@@ -35,6 +35,7 @@ function makeWorld() {
   stores.get("lpms-old").set(ORIGIN + "/offline/", new Response(OFFLINE, { headers: { "Content-Type": "text/html" } }));
   const self = {
     location: { origin: ORIGIN },
+    navigator: { get onLine() { return state.online; } },
     addEventListener(type, fn) { listeners[type] = fn; },
     skipWaiting() {}, clients: { claim() {}, matchAll: async () => [], openWindow() {} },
     registration: { showNotification() {} },
@@ -44,7 +45,9 @@ function makeWorld() {
     setTimeout, clearTimeout, Error,
     fetch: async (target) => {
       state.requests.push(typeof target === "string" ? target : target.url);
+      if (state.reject) throw new Error("network");
       if (!state.online) throw new Error("offline");
+      if (state.delay) await new Promise((r) => setTimeout(r, state.delay));
       return state.response();
     },
   };
@@ -185,6 +188,150 @@ const nav = (path, method = "GET") => ({ request: { method, url: ORIGIN + path, 
     const w = makeWorld();
     w.state.online = false;
     check("nothing kept gives the offline page", (await (await w.dispatch("fetch", nav("/tenants/"))).text()) === OFFLINE);
+  }
+
+  // 9. A slow but online network must not be replaced by a stale copy after a short timer.
+  {
+    const w = makeWorld();
+    w.state.response = () => page("<html><body>Fresh</body></html>");
+    await w.dispatch("fetch", nav("/tenants/"));
+    await new Promise((r) => setTimeout(r, 20));
+    w.state.delay = 9000;
+    const started = Date.now();
+    const res = await w.dispatch("fetch", nav("/tenants/"));
+    const text = await res.text();
+    check("slow online page is not replaced by a stale copy",
+      text.includes("Fresh") && !text.includes("No connection."),
+      "elapsed " + (Date.now() - started) + "ms: " + text.slice(0, 120));
+  }
+
+  // 10. The browser is online but the server/edge is unreachable: say so, and offer recovery, not "No connection".
+  {
+    const w = makeWorld();
+    w.state.response = () => page("<html><body>Fresh</body></html>");
+    await w.dispatch("fetch", nav("/tenants/"));
+    await new Promise((r) => setTimeout(r, 20));
+    w.state.reject = true;
+    const res = await w.dispatch("fetch", nav("/tenants/"));
+    const text = await res.text();
+    check("online backend failure says the server is not responding",
+      text.includes("NyumbaPMS is not responding") && !text.includes("<strong>No connection.</strong>"),
+      text.slice(0, 200));
+    check("the recovered copy carries the recovery script", text.includes("offline-recovery.js"), text.slice(0, 200));
+  }
+
+  // 11. Genuinely offline keeps the "No connection" wording and the recovery script.
+  {
+    const w = makeWorld();
+    w.state.response = () => page("<html><body>Fresh</body></html>");
+    await w.dispatch("fetch", nav("/tenants/"));
+    await new Promise((r) => setTimeout(r, 20));
+    w.state.online = false;
+    const res = await w.dispatch("fetch", nav("/tenants/"));
+    const text = await res.text();
+    check("offline copy says No connection",
+      text.includes("<strong>No connection.</strong>") && !text.includes("NyumbaPMS is not responding"),
+      text.slice(0, 200));
+    check("the offline copy carries the recovery script", text.includes("offline-recovery.js"), text.slice(0, 200));
+  }
+
+  // 12. HTTP errors on a kept page are shown to the user; they are not replaced by an old copy or the
+  //     offline page. A 401/403/500 is an application/session/server response, not a lost connection.
+  {
+    const w = makeWorld();
+    w.state.response = () => page("server boom", { status: 500 });
+    const res = await w.dispatch("fetch", nav("/tenants/"));
+    check("online 500 is shown, not replaced by a stale copy",
+      res.status === 500 && (await res.text()).includes("server boom"), `status ${res.status}`);
+  }
+  {
+    const w = makeWorld();
+    w.state.response = () => new Response("session expired", { status: 401, headers: { "Content-Type": "text/html" } });
+    const res = await w.dispatch("fetch", nav("/tenants/"));
+    check("online 401 is shown, not replaced by a stale copy",
+      res.status === 401 && (await res.text()).includes("session expired"), `status ${res.status}`);
+  }
+
+  // 13. The recovery script reloads a clean saved copy, but keeps typed form data and offers a reload.
+  {
+    const fs = require("fs");
+    const path = require("path");
+    const recoverySource = fs.readFileSync(path.join(__dirname, "..", "..", "static", "js", "offline-recovery.js"), "utf8");
+
+    function recoveryWorld({ dirty, ok, onLine = true }) {
+      const state = { reloads: 0, timers: [], button: null, fetches: 0 };
+      const strong = { textContent: onLine ? "NyumbaPMS is not responding." : "No connection." };
+      const notice = {
+        attributes: {},
+        strong,
+        setAttribute(k, v) { this.attributes[k] = v; },
+        getAttribute(k) { return this.attributes[k] ?? null; },
+        querySelector(sel) { return sel === "strong" ? strong : null; },
+        appendChild(el) { state.button = el; },
+      };
+      const input = {
+        tagName: "INPUT", type: "text", disabled: false,
+        value: dirty ? "typed" : "", defaultValue: "",
+      };
+      const form = { elements: [input] };
+      const body = {
+        attributes: {},
+        setAttribute(k, v) { this.attributes[k] = v; },
+        getAttribute(k) { return this.attributes[k] ?? null; },
+      };
+      const document = {
+        body,
+        hidden: false,
+        forms: [form],
+        createElement() { return { type: "", className: "", textContent: "", addEventListener() {} }; },
+        querySelector(sel) {
+          if (sel === "[data-offline-notice]") return notice;
+          if (sel === "[data-lpms-recovery]") return body.attributes["data-lpms-recovery"] === "1" ? body : null;
+          return null;
+        },
+        addEventListener() {},
+      };
+      const window = {
+        location: { href: ORIGIN + "/tenants/", reload() { state.reloads += 1; } },
+        setTimeout(fn, ms) { state.timers.push(ms); return state.timers.length; },
+        clearTimeout() {},
+        addEventListener() {},
+      };
+      const context = {
+        document, window, navigator: { onLine },
+        fetch: async () => { state.fetches += 1; return { ok }; },
+        setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
+      };
+      vm.createContext(context);
+      vm.runInContext(recoverySource, context);
+      return { state, notice };
+    }
+
+    const clean = recoveryWorld({ dirty: false, ok: true });
+    await new Promise((r) => setTimeout(r, 0));
+    check("recovery reloads a clean saved copy",
+      clean.state.reloads === 1 && clean.state.button === null, JSON.stringify(clean.state));
+
+    const dirty = recoveryWorld({ dirty: true, ok: true });
+    await new Promise((r) => setTimeout(r, 0));
+    check("recovery keeps typed form data and offers reload",
+      dirty.state.reloads === 0 && dirty.state.button && /Connection restored/.test(dirty.state.button.textContent),
+      JSON.stringify(dirty.state));
+
+    const down = recoveryWorld({ dirty: false, ok: false });
+    await new Promise((r) => setTimeout(r, 0));
+    check("recovery retries while the server is down",
+      down.state.reloads === 0 && down.state.timers.includes(2000), JSON.stringify(down.state));
+
+    const offlineDown = recoveryWorld({ dirty: false, ok: false, onLine: false });
+    await new Promise((r) => setTimeout(r, 0));
+    check("recovery keeps No connection while the browser is offline",
+      offlineDown.notice.strong.textContent === "No connection.", offlineDown.notice.strong.textContent);
+
+    const onlineDown = recoveryWorld({ dirty: false, ok: false, onLine: true });
+    await new Promise((r) => setTimeout(r, 0));
+    check("recovery says server is not responding when the browser is online but the server is down",
+      onlineDown.notice.strong.textContent === "NyumbaPMS is not responding.", onlineDown.notice.strong.textContent);
   }
 
   console.log(JSON.stringify(out));
