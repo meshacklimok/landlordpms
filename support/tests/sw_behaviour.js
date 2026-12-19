@@ -91,6 +91,11 @@ const nav = (path, method = "GET") => ({ request: { method, url: ORIGIN + path, 
     const text = await off.text();
     check("offline shows kept copy", text.includes("<h1>Tenants</h1>"), text);
     check("notice follows the body tag", /<body data-offline-copy class='x'><div class="alert alert-warning[^>]*role="status"[^>]*><strong>No connection/.test(text), text);
+    const lower = text.toLowerCase();
+    check("recovery script runs after the page content",
+      lower.indexOf("offline-recovery.js") > lower.indexOf("</h1>") &&
+      lower.lastIndexOf("</body>") > lower.indexOf("offline-recovery.js"),
+      text.slice(-200));
     // 2. Logging out deletes the copies and lets the request through.
     const logoutEvent = nav("/logout/", "POST");
     const handled = await w.dispatch("fetch", logoutEvent);
@@ -137,7 +142,8 @@ const nav = (path, method = "GET") => ({ request: { method, url: ORIGIN + path, 
     await new Promise((r) => setTimeout(r, 20));
     w.state.online = false;
     const off = await w.dispatch("fetch", nav(path));
-    check(path + " is kept", (await off.text()).includes("ok</body>") || (await off.text()).includes("ok"));
+    const copy = await off.text();
+    check(path + " is kept", copy.includes("ok"), copy.slice(0, 120));
   }
 
   // 6. A copy older than a week is not shown.
@@ -227,12 +233,15 @@ const nav = (path, method = "GET") => ({ request: { method, url: ORIGIN + path, 
     await w.dispatch("fetch", nav("/tenants/"));
     await new Promise((r) => setTimeout(r, 20));
     w.state.online = false;
+    const requestsBefore = w.state.requests.length;
     const res = await w.dispatch("fetch", nav("/tenants/"));
     const text = await res.text();
     check("offline copy says No connection",
       text.includes("<strong>No connection.</strong>") && !text.includes("NyumbaPMS is not responding"),
       text.slice(0, 200));
     check("the offline copy carries the recovery script", text.includes("offline-recovery.js"), text.slice(0, 200));
+    check("offline navigation does not use the network", w.state.requests.length === requestsBefore,
+      "network calls: " + (w.state.requests.length - requestsBefore));
   }
 
   // 12. HTTP errors on a kept page are shown to the user; they are not replaced by an old copy or the

@@ -54,7 +54,11 @@
     button.type = "button";
     button.className = "btn btn-sm btn-success ms-2";
     button.textContent = "Connection restored — reload for the latest data";
-    button.addEventListener("click", function () { window.location.reload(); });
+    button.addEventListener("click", function () {
+      // A reload replaces the saved page. Never do it silently when the person has typed something.
+      if (anyDirty() && !window.confirm("Reloading will replace the saved page. Unsaved changes may be lost. Reload anyway?")) return;
+      window.location.reload();
+    });
     notice.appendChild(button);
   }
 

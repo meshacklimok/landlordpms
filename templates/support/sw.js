@@ -15,7 +15,6 @@ const PAGE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 // A slow connection is only offline once it has really failed. Online, wait long enough for a slow but
 // answering server (a cold start or a slow query) instead of replacing a fresh page with an old copy.
 const SERVER_WAIT = 15000;
-const OFFLINE_WAIT = 2000;
 const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const KEPT_PAGES = [
   "^/$",
@@ -94,10 +93,14 @@ async function keptCopy(url, mode) {
   const lead = mode === "offline" ? "No connection." : "NyumbaPMS is not responding.";
   const notice = '<div class="alert alert-warning rounded-0 border-0 mb-0 py-2 small text-center" role="status" data-offline-notice>'
     + "<strong>" + lead + "</strong> This is the copy saved on " + when + ". "
-    + "It may be out of date. Faded items need the internet.</div>"
-    + '<script src="' + RECOVERY_URL + '"></script>';
+    + "It may be out of date. Faded items need the internet.</div>";
   // data-offline-copy tells the page's own scripts it is a saved copy: they fade what needs a connection.
-  const html = (await hit.text()).replace(/<body/i, "<body data-offline-copy").replace(/<body[^>]*>/i, (tag) => tag + notice);
+  // The notice goes at the top so it is visible first; the recovery script goes before </body> so the
+  // page's forms exist by the time it checks for typed data instead of reloading into an empty page.
+  const html = (await hit.text())
+    .replace(/<body/i, "<body data-offline-copy")
+    .replace(/<body[^>]*>/i, (tag) => tag + notice)
+    .replace(/<\/body>/i, '<script src="' + RECOVERY_URL + '"></script></body>');
   return new Response(html, { status: 200, headers: { "Content-Type": hit.headers.get("Content-Type") } });
 }
 
@@ -107,11 +110,13 @@ async function openPage(event, url) {
   const startedAt = Date.now();
   const online = browserOnline();
   let timer = null;
-  const network = fetch(request);
-  // Kept pages wait online up to SERVER_WAIT, and only briefly when the browser reports no network.
-  // Pages outside the kept list have no saved copy, so they stay network-only when online; when the
-  // browser reports offline they get the same short grace before the generic offline page.
-  const wait = kept ? (online ? SERVER_WAIT : OFFLINE_WAIT) : (online ? 0 : OFFLINE_WAIT);
+  // Online: kept pages wait up to SERVER_WAIT for a slow but answering server; other pages are
+  // network-only. Offline: the browser reports no network, so do not touch the network at all (a
+  // navigation must not be answered from the HTTP cache) and show the copy or the offline page at once.
+  const wait = kept && online ? SERVER_WAIT : 0;
+  const network = online
+    ? fetch(request.url, { credentials: "same-origin", cache: "no-store" })
+    : Promise.reject(new Error("offline"));
   const slow = wait ? new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error("slow")), wait); }) : null;
   try {
     const response = await (slow ? Promise.race([network, slow]) : network);
@@ -138,7 +143,7 @@ self.addEventListener("message", (event) => {
       const url = new URL(String(href), self.location.origin);
       if (!isKept(url)) return;
       const startedAt = Date.now();
-      const response = await fetch(url.href, { credentials: "same-origin" }).catch(() => null);
+      const response = await fetch(url.href, { credentials: "same-origin", cache: "no-store" }).catch(() => null);
       if (response && keepable(response)) await keepPage(url, response, startedAt).catch(() => undefined);
     }));
   })());
